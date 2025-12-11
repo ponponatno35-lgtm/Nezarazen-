@@ -1,0 +1,750 @@
+-- Nezarazeb Script Ultimate v2.0
+-- Ultimate Roblox Hack Suite
+-- Loader: loadstring(game:HttpGet("https://raw.githubusercontent.com/Nezarazeb/Scripts/main/Ultimate.lua"))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- Конфигурация
+local Config = {
+    Enabled = true,
+    MenuKey = Enum.KeyCode.Insert,
+    MenuVisible = true,
+    
+    -- ESP
+    ESPEnabled = true,
+    FriendESP = false,
+    EnemyESP = true,
+    ShowNames = true,
+    ShowDistance = true,
+    ShowHealth = true,
+    ShowBoxes = true,
+    ShowTracers = true,
+    
+    -- Цвета ESP
+    FriendColor = Color3.fromRGB(0, 255, 0),
+    EnemyColor = Color3.fromRGB(255, 0, 0),
+    UseRGB = true,
+    RGBSpeed = 5,
+    Color1 = Color3.fromRGB(255, 0, 0),
+    Color2 = Color3.fromRGB(0, 0, 255),
+    RainbowHue = 0,
+    
+    -- Aimbot
+    AimbotEnabled = true,
+    AimKey = Enum.UserInputType.MouseButton2,
+    Smoothness = 30,
+    FOV = 150,
+    ShowFOV = true,
+    FOVColor = Color3.fromRGB(255, 255, 255),
+    AimPart = "Head",
+    TeamCheck = true,
+    WallCheck = false,
+    
+    -- Дополнительно
+    TracersFrom = "Bottom", -- Bottom, Mouse, Center
+    MaxDistance = 1000,
+    TextSize = 16,
+    TextOutline = true
+}
+
+-- Глобальные переменные
+local DrawingObjects = {}
+local Connections = {}
+local Menu = {}
+local RainbowStep = 0
+
+-- Утилиты
+local function IsTeamMate(player)
+    if not Config.TeamCheck then return false end
+    if not LocalPlayer.Team then return false end
+    return player.Team == LocalPlayer.Team
+end
+
+local function IsVisible(part, ignoreList)
+    local origin = Camera.CFrame.Position
+    local target = part.Position
+    local direction = (target - origin).Unit * (origin - target).Magnitude
+    
+    local ray = Ray.new(origin, direction)
+    local hit, position = workspace:FindPartOnRayWithIgnoreList(ray, ignoreList or {LocalPlayer.Character, Camera})
+    
+    if hit and hit:IsDescendantOf(part.Parent) then
+        return true
+    end
+    return false
+end
+
+local function GetClosestPlayer()
+    local closest = nil
+    local maxDist = Config.FOV
+    
+    local mousePos = UserInputService:GetMouseLocation()
+    
+    for _, player in pairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+        if not player.Character then continue end
+        if not player.Character:FindFirstChild("Humanoid") then continue end
+        if player.Character.Humanoid.Health <= 0 then continue end
+        if Config.TeamCheck and IsTeamMate(player) then continue end
+        
+        local character = player.Character
+        local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+        local head = character:FindFirstChild("Head")
+        
+        if not humanoidRootPart or not head then continue end
+        
+        local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
+        if not onScreen then continue end
+        
+        local distance = (Vector2.new(mousePos.X, mousePos.Y) - Vector2.new(screenPos.X, screenPos.Y)).Magnitude
+        
+        if distance <= maxDist then
+            closest = player
+            maxDist = distance
+        end
+    end
+    
+    return closest
+end
+
+local function GetESPColor(player)
+    if Config.UseRGB then
+        local hue = (tick() * Config.RGBSpeed + RainbowStep) % 1
+        return Color3.fromHSV(hue, 1, 1)
+    elseif Config.Color1 and Config.Color2 then
+        local t = (math.sin(tick() * 2) + 1) / 2
+        return Config.Color1:Lerp(Config.Color2, t)
+    else
+        if IsTeamMate(player) then
+            return Config.FriendColor
+        else
+            return Config.EnemyColor
+        end
+    end
+end
+
+-- Система рисования ESP
+local function CreateDrawing(type, properties)
+    local drawing = Drawing.new(type)
+    if properties then
+        for prop, value in pairs(properties) do
+            drawing[prop] = value
+        end
+    end
+    return drawing
+end
+
+local function UpdateESP()
+    for _, player in pairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+        
+        if not DrawingObjects[player] then
+            DrawingObjects[player] = {
+                BoxOutline = CreateDrawing("Square", {Thickness = 3, Filled = false}),
+                Box = CreateDrawing("Square", {Thickness = 1, Filled = false}),
+                Tracer = CreateDrawing("Line", {Thickness = 2}),
+                Name = CreateDrawing("Text", {Size = Config.TextSize, Center = true, Outline = Config.TextOutline}),
+                Distance = CreateDrawing("Text", {Size = Config.TextSize - 2, Center = true, Outline = Config.TextOutline}),
+                HealthBar = CreateDrawing("Square", {Thickness = 1, Filled = true}),
+                HealthBarOutline = CreateDrawing("Square", {Thickness = 3, Filled = false})
+            }
+        end
+        
+        local drawings = DrawingObjects[player]
+        local character = player.Character
+        
+        if character and character:FindFirstChild("Humanoid") and character:FindFirstChild("HumanoidRootPart") 
+           and character.Humanoid.Health > 0 and Config.ESPEnabled then
+            
+            local humanoidRootPart = character.HumanoidRootPart
+            local head = character:FindFirstChild("Head")
+            
+            if not head then continue end
+            
+            local screenPos, onScreen = Camera:WorldToViewportPoint(humanoidRootPart.Position)
+            
+            if onScreen then
+                local isFriend = IsTeamMate(player)
+                local shouldDraw = (isFriend and Config.FriendESP) or (not isFriend and Config.EnemyESP)
+                
+                if not shouldDraw then
+                    for _, drawing in pairs(drawings) do
+                        drawing.Visible = false
+                    end
+                    continue
+                end
+                
+                local espColor = GetESPColor(player)
+                
+                -- Расчет размера бокса
+                local size = Vector2.new(2000 / screenPos.Z, 3000 / screenPos.Z)
+                local position = Vector2.new(screenPos.X - size.X / 2, screenPos.Y - size.Y / 2)
+                
+                -- Бокс
+                if Config.ShowBoxes then
+                    drawings.BoxOutline.Visible = true
+                    drawings.BoxOutline.Size = size
+                    drawings.BoxOutline.Position = position
+                    drawings.BoxOutline.Color = Color3.new(0, 0, 0)
+                    
+                    drawings.Box.Visible = true
+                    drawings.Box.Size = size
+                    drawings.Box.Position = position
+                    drawings.Box.Color = espColor
+                else
+                    drawings.BoxOutline.Visible = false
+                    drawings.Box.Visible = false
+                end
+                
+                -- Трессер
+                if Config.ShowTracers then
+                    drawings.Tracer.Visible = true
+                    drawings.Tracer.Color = espColor
+                    
+                    local from = Vector2.new()
+                    if Config.TracersFrom == "Bottom" then
+                        from = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+                    elseif Config.TracersFrom == "Mouse" then
+                        local mouse = UserInputService:GetMouseLocation()
+                        from = Vector2.new(mouse.X, mouse.Y)
+                    else -- Center
+                        from = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+                    end
+                    
+                    drawings.Tracer.From = from
+                    drawings.Tracer.To = Vector2.new(screenPos.X, screenPos.Y + size.Y / 2)
+                else
+                    drawings.Tracer.Visible = false
+                end
+                
+                -- Имя
+                if Config.ShowNames then
+                    drawings.Name.Visible = true
+                    drawings.Name.Text = player.Name
+                    drawings.Name.Position = Vector2.new(screenPos.X, position.Y - 20)
+                    drawings.Name.Color = espColor
+                else
+                    drawings.Name.Visible = false
+                end
+                
+                -- Дистанция
+                if Config.ShowDistance then
+                    local distance = (LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart"))
+                        and (humanoidRootPart.Position - LocalPlayer.Character.HumanoidRootPart.Position).Magnitude
+                        or 0
+                    
+                    drawings.Distance.Visible = true
+                    drawings.Distance.Text = string.format("[%d studs]", math.floor(distance))
+                    drawings.Distance.Position = Vector2.new(screenPos.X, position.Y + size.Y + 5)
+                    drawings.Distance.Color = Color3.new(1, 1, 1)
+                else
+                    drawings.Distance.Visible = false
+                end
+                
+                -- Полоска здоровья
+                if Config.ShowHealth then
+                    local health = character.Humanoid.Health
+                    local maxHealth = character.Humanoid.MaxHealth
+                    local healthPercent = health / maxHealth
+                    
+                    local barSize = Vector2.new(4, size.Y * healthPercent)
+                    local barPosition = Vector2.new(position.X - 8, position.Y + size.Y * (1 - healthPercent))
+                    
+                    drawings.HealthBarOutline.Visible = true
+                    drawings.HealthBarOutline.Size = Vector2.new(6, size.Y + 4)
+                    drawings.HealthBarOutline.Position = Vector2.new(position.X - 9, position.Y - 2)
+                    drawings.HealthBarOutline.Color = Color3.new(0, 0, 0)
+                    
+                    drawings.HealthBar.Visible = true
+                    drawings.HealthBar.Size = barSize
+                    drawings.HealthBar.Position = barPosition
+                    drawings.HealthBar.Color = Color3.fromRGB(255 - 255 * healthPercent, 255 * healthPercent, 0)
+                else
+                    drawings.HealthBarOutline.Visible = false
+                    drawings.HealthBar.Visible = false
+                end
+                
+            else
+                for _, drawing in pairs(drawings) do
+                    drawing.Visible = false
+                end
+            end
+        else
+            for _, drawing in pairs(drawings) do
+                drawing.Visible = false
+            end
+        end
+    end
+end
+
+-- Aimbot система
+local function AimAt(target)
+    if not target or not target.Character then return end
+    
+    local character = target.Character
+    local aimPart = character:FindFirstChild(Config.AimPart) or character:FindFirstChild("Head")
+    if not aimPart then return end
+    
+    if Config.WallCheck and not IsVisible(aimPart) then return end
+    
+    local camera = workspace.CurrentCamera
+    local targetPosition = aimPart.Position
+    
+    if Config.Smoothness > 1 then
+        local delta = (targetPosition - camera.CFrame.Position).Unit
+        local current = camera.CFrame.LookVector
+        
+        local smooth = Config.Smoothness / 100
+        local smoothed = current:Lerp(delta, smooth)
+        
+        camera.CFrame = CFrame.new(camera.CFrame.Position, camera.CFrame.Position + smoothed)
+    else
+        camera.CFrame = CFrame.new(camera.CFrame.Position, targetPosition)
+    end
+end
+
+-- FOV Circle
+local FOVCircle = CreateDrawing("Circle", {
+    Thickness = 2,
+    Filled = false,
+    NumSides = 64
+})
+
+-- Меню интерфейс
+local function CreateMenu()
+    local ScreenGui = Instance.new("ScreenGui")
+    ScreenGui.Name = "NezarazebMenu"
+    ScreenGui.Parent = CoreGui
+    ScreenGui.ResetOnSpawn = false
+    ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    
+    -- Главный фрейм
+    local MainFrame = Instance.new("Frame")
+    MainFrame.Name = "MainFrame"
+    MainFrame.Size = UDim2.new(0, 400, 0, 500)
+    MainFrame.Position = UDim2.new(0.5, -200, 0.5, -250)
+    MainFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+    MainFrame.BorderSizePixel = 0
+    MainFrame.Active = true
+    MainFrame.Draggable = true
+    MainFrame.Parent = ScreenGui
+    
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(0, 6)
+    Corner.Parent = MainFrame
+    
+    -- Заголовок
+    local Title = Instance.new("TextLabel")
+    Title.Name = "Title"
+    Title.Size = UDim2.new(1, 0, 0, 50)
+    Title.Position = UDim2.new(0, 0, 0, 0)
+    Title.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    Title.BorderSizePixel = 0
+    Title.Text = "Nezarazeb Script Ultimate v2.0"
+    Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+    Title.TextSize = 20
+    Title.Font = Enum.Font.GothamBold
+    Title.Parent = MainFrame
+    
+    local TitleCorner = Instance.new("UICorner")
+    TitleCorner.CornerRadius = UDim.new(0, 6)
+    TitleCorner.Parent = Title
+    
+    -- Контейнер для настроек
+    local ScrollingFrame = Instance.new("ScrollingFrame")
+    ScrollingFrame.Name = "Settings"
+    ScrollingFrame.Size = UDim2.new(1, -20, 1, -70)
+    ScrollingFrame.Position = UDim2.new(0, 10, 0, 60)
+    ScrollingFrame.BackgroundTransparency = 1
+    ScrollingFrame.BorderSizePixel = 0
+    ScrollingFrame.ScrollBarThickness = 4
+    ScrollingFrame.Parent = MainFrame
+    
+    local UIListLayout = Instance.new("UIListLayout")
+    UIListLayout.Padding = UDim.new(0, 10)
+    UIListLayout.Parent = ScrollingFrame
+    
+    -- Функция создания переключателя
+    local function CreateToggle(name, configKey, default)
+        local ToggleFrame = Instance.new("Frame")
+        ToggleFrame.Name = name .. "Toggle"
+        ToggleFrame.Size = UDim2.new(1, 0, 0, 30)
+        ToggleFrame.BackgroundTransparency = 1
+        ToggleFrame.Parent = ScrollingFrame
+        
+        local ToggleLabel = Instance.new("TextLabel")
+        ToggleLabel.Name = "Label"
+        ToggleLabel.Size = UDim2.new(0.7, 0, 1, 0)
+        ToggleLabel.Position = UDim2.new(0, 0, 0, 0)
+        ToggleLabel.BackgroundTransparency = 1
+        ToggleLabel.Text = name
+        ToggleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        ToggleLabel.TextSize = 16
+        ToggleLabel.TextXAlignment = Enum.TextXAlignment.Left
+        ToggleLabel.Font = Enum.Font.Gotham
+        ToggleLabel.Parent = ToggleFrame
+        
+        local ToggleButton = Instance.new("TextButton")
+        ToggleButton.Name = "Button"
+        ToggleButton.Size = UDim2.new(0, 50, 0, 25)
+        ToggleButton.Position = UDim2.new(1, -55, 0.5, -12.5)
+        ToggleButton.BackgroundColor3 = Config[configKey] and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(170, 0, 0)
+        ToggleButton.Text = ""
+        ToggleButton.Parent = ToggleFrame
+        
+        local Corner = Instance.new("UICorner")
+        Corner.CornerRadius = UDim.new(0, 12)
+        Corner.Parent = ToggleButton
+        
+        ToggleButton.MouseButton1Click:Connect(function()
+            Config[configKey] = not Config[configKey]
+            ToggleButton.BackgroundColor3 = Config[configKey] and Color3.fromRGB(0, 170, 0) or Color3.fromRGB(170, 0, 0)
+        end)
+        
+        Config[configKey] = default or Config[configKey]
+    end
+    
+    -- Функция создания слайдера
+    local function CreateSlider(name, configKey, min, max, default)
+        local SliderFrame = Instance.new("Frame")
+        SliderFrame.Name = name .. "Slider"
+        SliderFrame.Size = UDim2.new(1, 0, 0, 60)
+        SliderFrame.BackgroundTransparency = 1
+        SliderFrame.Parent = ScrollingFrame
+        
+        local SliderLabel = Instance.new("TextLabel")
+        SliderLabel.Name = "Label"
+        SliderLabel.Size = UDim2.new(1, 0, 0, 20)
+        SliderLabel.Position = UDim2.new(0, 0, 0, 0)
+        SliderLabel.BackgroundTransparency = 1
+        SliderLabel.Text = name .. ": " .. tostring(Config[configKey])
+        SliderLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        SliderLabel.TextSize = 16
+        SliderLabel.TextXAlignment = Enum.TextXAlignment.Left
+        SliderLabel.Font = Enum.Font.Gotham
+        SliderLabel.Parent = SliderFrame
+        
+        local SliderBack = Instance.new("Frame")
+        SliderBack.Name = "Back"
+        SliderBack.Size = UDim2.new(1, 0, 0, 20)
+        SliderBack.Position = UDim2.new(0, 0, 0, 30)
+        SliderBack.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        SliderBack.Parent = SliderFrame
+        
+        local Corner = Instance.new("UICorner")
+        Corner.CornerRadius = UDim.new(0, 10)
+        Corner.Parent = SliderBack
+        
+        local SliderFill = Instance.new("Frame")
+        SliderFill.Name = "Fill"
+        SliderFill.Size = UDim2.new((Config[configKey] - min) / (max - min), 0, 1, 0)
+        SliderFill.Position = UDim2.new(0, 0, 0, 0)
+        SliderFill.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+        SliderFill.Parent = SliderBack
+        
+        local FillCorner = Instance.new("UICorner")
+        FillCorner.CornerRadius = UDim.new(0, 10)
+        FillCorner.Parent = SliderFill
+        
+        local SliderButton = Instance.new("TextButton")
+        SliderButton.Name = "Button"
+        SliderButton.Size = UDim2.new(1, 0, 1, 0)
+        SliderButton.Position = UDim2.new(0, 0, 0, 0)
+        SliderButton.BackgroundTransparency = 1
+        SliderButton.Text = ""
+        SliderButton.Parent = SliderBack
+        
+        local dragging = false
+        
+        local function updateSlider(input)
+            local pos = UDim2.new(
+                math.clamp((input.Position.X - SliderBack.AbsolutePosition.X) / SliderBack.AbsoluteSize.X, 0, 1),
+                0, 0, 0
+            )
+            SliderFill.Size = pos
+            
+            local value = math.floor(min + (max - min) * pos.X.Scale)
+            Config[configKey] = value
+            SliderLabel.Text = name .. ": " .. tostring(value)
+        end
+        
+        SliderButton.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                dragging = true
+                updateSlider(input)
+            end
+        end)
+        
+        SliderButton.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                dragging = false
+            end
+        end)
+        
+        UserInputService.InputChanged:Connect(function(input)
+            if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+                updateSlider(input)
+            end
+        end)
+        
+        Config[configKey] = default or Config[configKey]
+    end
+    
+    -- Создание элементов меню
+    CreateToggle("Enable Script", "Enabled", true)
+    CreateToggle("ESP Enabled", "ESPEnabled", true)
+    CreateToggle("Friend ESP", "FriendESP", false)
+    CreateToggle("Enemy ESP", "EnemyESP", true)
+    CreateToggle("Show Names", "ShowNames", true)
+    CreateToggle("Show Distance", "ShowDistance", true)
+    CreateToggle("Show Health", "ShowHealth", true)
+    CreateToggle("Show Boxes", "ShowBoxes", true)
+    CreateToggle("Show Tracers", "ShowTracers", true)
+    CreateToggle("Use RGB Colors", "UseRGB", true)
+    
+    CreateToggle("Aimbot Enabled", "AimbotEnabled", true)
+    CreateToggle("Show FOV Circle", "ShowFOV", true)
+    CreateToggle("Team Check", "TeamCheck", true)
+    CreateToggle("Wall Check", "WallCheck", false)
+    
+    CreateSlider("FOV Size", "FOV", 10, 500, 150)
+    CreateSlider("Aimbot Smoothness", "Smoothness", 1, 100, 30)
+    CreateSlider("RGB Speed", "RGBSpeed", 1, 20, 5)
+    CreateSlider("Max Distance", "MaxDistance", 100, 5000, 1000)
+    
+    -- Выбор части тела для аимбота
+    local DropdownFrame = Instance.new("Frame")
+    DropdownFrame.Name = "AimPartDropdown"
+    DropdownFrame.Size = UDim2.new(1, 0, 0, 50)
+    DropdownFrame.BackgroundTransparency = 1
+    DropdownFrame.Parent = ScrollingFrame
+    
+    local DropdownLabel = Instance.new("TextLabel")
+    DropdownLabel.Name = "Label"
+    DropdownLabel.Size = UDim2.new(1, 0, 0, 20)
+    DropdownLabel.Position = UDim2.new(0, 0, 0, 0)
+    DropdownLabel.BackgroundTransparency = 1
+    DropdownLabel.Text = "Aim Part: " .. Config.AimPart
+    DropdownLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    DropdownLabel.TextSize = 16
+    DropdownLabel.TextXAlignment = Enum.TextXAlignment.Left
+    DropdownLabel.Font = Enum.Font.Gotham
+    DropdownLabel.Parent = DropdownFrame
+    
+    local DropdownButton = Instance.new("TextButton")
+    DropdownButton.Name = "Button"
+    DropdownButton.Size = UDim2.new(1, 0, 0, 30)
+    DropdownButton.Position = UDim2.new(0, 0, 0, 20)
+    DropdownButton.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+    DropdownButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    DropdownButton.Text = Config.AimPart
+    DropdownButton.TextSize = 14
+    DropdownButton.Font = Enum.Font.Gotham
+    DropdownButton.Parent = DropdownFrame
+    
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(0, 6)
+    Corner.Parent = DropdownButton
+    
+    local parts = {"Head", "HumanoidRootPart", "Torso", "Left Arm", "Right Arm"}
+    local dropdownOpen = false
+    
+    DropdownButton.MouseButton1Click:Connect(function()
+        if dropdownOpen then return end
+        
+        dropdownOpen = true
+        for i, part in ipairs(parts) do
+            local Option = Instance.new("TextButton")
+            Option.Name = part
+            Option.Size = UDim2.new(1, 0, 0, 25)
+            Option.Position = UDim2.new(0, 0, 0, 25 * i)
+            Option.BackgroundColor3 = Color3.fromRGB(70, 70, 70)
+            Option.TextColor3 = Color3.fromRGB(255, 255, 255)
+            Option.Text = part
+            Option.TextSize = 14
+            Option.Font = Enum.Font.Gotham
+            Option.Parent = DropdownFrame
+            
+            local OptionCorner = Instance.new("UICorner")
+            OptionCorner.CornerRadius = UDim.new(0, 4)
+            OptionCorner.Parent = Option
+            
+            Option.MouseButton1Click:Connect(function()
+                Config.AimPart = part
+                DropdownLabel.Text = "Aim Part: " .. part
+                DropdownButton.Text = part
+                
+                for _, child in ipairs(DropdownFrame:GetChildren()) do
+                    if child:IsA("TextButton") and child.Name ~= "Button" then
+                        child:Destroy()
+                    end
+                end
+                dropdownOpen = false
+            end)
+        end
+    end)
+    
+    -- Текст в углу
+    local CornerText = Instance.new("TextLabel")
+    CornerText.Name = "CornerText"
+    CornerText.Size = UDim2.new(0, 200, 0, 30)
+    CornerText.Position = UDim2.new(1, -210, 1, -35)
+    CornerText.BackgroundTransparency = 0.8
+    CornerText.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    CornerText.Text = "Nezarazeb Script Active"
+    CornerText.TextColor3 = Color3.fromRGB(255, 255, 255)
+    CornerText.TextSize = 14
+    CornerText.Font = Enum.Font.GothamBold
+    CornerText.Parent = MainFrame
+    
+    local TextCorner = Instance.new("UICorner")
+    TextCorner.CornerRadius = UDim.new(0, 6)
+    TextCorner.Parent = CornerText
+    
+    -- Обновление позиции текста
+    RunService.RenderStepped:Connect(function()
+        CornerText.Visible = Config.MenuVisible
+    end)
+    
+    Menu.Gui = ScreenGui
+    return ScreenGui
+end
+
+-- Основной цикл
+local function MainLoop()
+    -- Очистка старых соединений
+    for _, connection in pairs(Connections) do
+        connection:Disconnect()
+    end
+    
+    -- Создание меню
+    if not Menu.Gui then
+        Menu.Gui = CreateMenu()
+    end
+    
+    -- Обработчик клавиши меню
+    local menuConnection = UserInputService.InputBegan:Connect(function(input)
+        if input.KeyCode == Config.MenuKey then
+            Config.MenuVisible = not Config.MenuVisible
+            Menu.Gui.Enabled = Config.MenuVisible
+        end
+    end)
+    
+    table.insert(Connections, menuConnection)
+    
+    -- Обновление FOV круга
+    local fovConnection = RunService.RenderStepped:Connect(function()
+        -- FOV круг
+        FOVCircle.Visible = Config.ShowFOV and Config.AimbotEnabled and Config.Enabled
+        if FOVCircle.Visible then
+            local mousePos = UserInputService:GetMouseLocation()
+            FOVCircle.Position = mousePos
+            FOVCircle.Radius = Config.FOV
+            FOVCircle.Color = Config.FOVColor
+        end
+        
+        -- Обновление ESP
+        if Config.Enabled and Config.ESPEnabled then
+            UpdateESP()
+            RainbowStep = RainbowStep + 0.01
+        else
+            -- Скрыть все ESP объекты
+            for _, drawings in pairs(DrawingObjects) do
+                for _, drawing in pairs(drawings) do
+                    drawing.Visible = false
+                end
+            end
+        end
+        
+        -- Aimbot
+        if Config.Enabled and Config.AimbotEnabled then
+            if UserInputService:IsMouseButtonPressed(Config.AimKey) then
+                local target = GetClosestPlayer()
+                if target then
+                    AimAt(target)
+                end
+            end
+        end
+    end)
+    
+    table.insert(Connections, fovConnection)
+    
+    -- Очистка при выходе игрока
+    local playerRemoving = Players.PlayerRemoving:Connect(function(player)
+        if DrawingObjects[player] then
+            for _, drawing in pairs(DrawingObjects[player]) do
+                drawing:Remove()
+            end
+            DrawingObjects[player] = nil
+        end
+    end)
+    
+    table.insert(Connections, playerRemoving)
+    
+    -- Автообновление при смене персонажа
+    local characterAdded = LocalPlayer.CharacterAdded:Connect(function()
+        task.wait(1)
+        -- Перезапуск ESP
+    end)
+    
+    table.insert(Connections, characterAdded)
+end
+
+-- Инициализация
+if not game:IsLoaded() then
+    game.Loaded:Wait()
+end
+
+task.wait(1)
+
+-- Проверка исполнителя
+if not getgenv then
+    warn("Nezarazeb Script: Unsupported executor!")
+    return
+end
+
+-- Защита от повторного запуска
+if getgenv().NezarazebLoaded then
+    warn("Nezarazeb Script is already loaded!")
+    return
+end
+
+getgenv().NezarazebLoaded = true
+
+-- Начало работы
+MainLoop()
+
+-- Сообщение об успешной загрузке
+warn("=====================================")
+warn("Nezarazeb Script Ultimate v2.0")
+warn("Successfully loaded!")
+warn("Menu Key: Insert")
+warn("Aim Key: Right Mouse Button")
+warn("=====================================")
+
+-- Автоочистка при отключении
+game:GetService("CoreGui").ChildRemoved:Connect(function(child)
+    if child.Name == "NezarazebMenu" then
+        for _, drawings in pairs(DrawingObjects) do
+            for _, drawing in pairs(drawings) do
+                drawing:Remove()
+            end
+        end
+        DrawingObjects = {}
+        
+        for _, connection in pairs(Connections) do
+            connection:Disconnect()
+        end
+        Connections = {}
+        
+        FOVCircle:Remove()
+        
+        getgenv().NezarazebLoaded = false
+    end
+end)
